@@ -1,5 +1,30 @@
 # Voice mode
 
+> **This is a fork of [badlogic/pi-roam-voice](https://github.com/badlogic/pi-roam-voice)** — Pi Roam's voice mode
+> plugin, by badlogic (MIT). It keeps the original plugin's name (`badlogic.voice`), so a Pi's existing setup —
+> the licence acceptance, the voice preferences, the downloaded models — carries over when this repository is
+> installed in place of the original.
+>
+> On top of the original plugin, this fork adds:
+>
+> - **Read aloud on every answer:** a finished answer's foot has a speaker next to Copy and Quote. A tap reads the
+>   answer aloud in the person's voice; while it reads the speaker is a pause — a tap pauses, another tap resumes.
+> - **Walkie-talkie mode** (Voice settings, off by default): the microphone stays on, pauses don't send; say a wake
+>   word ("walkie") to begin, speak, then say the end word ("over") — both editable — and it is sent as one message.
+>   What it gathers appears in the composer's text box as you speak, and the end word sends through the composer.
+> - **Dictation** (the microphone beside voice mode): records into the text box. A cross, a sound wave and a check
+>   appear in the composer; the check (or a long pause) puts the words in the text box as a draft — not sent, the
+>   prompt not changed — and the cross drops them.
+> - **Read replies aloud** (Voice settings, off by default): with it, the answer to a dictated message is read
+>   aloud, and the voice prompt section is on while waiting for it.
+> - **Sound cues** (Voice settings, on by default): soft chimes when voice mode opens its microphone, starts
+>   thinking, listens again, and a low tone on errors.
+> - **Thinking music:** a quiet guitar loop (four seconds of silence, then four seconds of "Relaxing Guitar Loop" by
+>   idoberg) plays softly while the agent thinks or works.
+> - **Icons:** voice mode's button is a sound wave (struck through when muted); the microphone is dictation.
+>
+> Everything else below is the original plugin's documentation.
+
 Talk to a session's agent by voice, as in p2: a microphone beside Send in every session's composer streams your
 speech to a speech service, each finished utterance is sent as your message, and the agent's answers are read aloud
 sentence by sentence as they stream. Talking over an answer stops it; saying "stop" also stops the agent's run. While
