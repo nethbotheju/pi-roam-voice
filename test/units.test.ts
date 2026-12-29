@@ -11,6 +11,8 @@ import { executableName } from "../own-process.ts";
 import { setupOf, voicesOf, whereOf } from "../speech.ts";
 import { microphoneError } from "../voice/engine.ts";
 import { Interruption, isEcho } from "../voice/interruption.ts";
+import { speechChunks } from "../voice/speech-text.ts";
+import { stepWalkie, WALKIE_IDLE } from "../voice/walkie.ts";
 import { setVoice, VOICE_PROMPT, voicePrompt, voiceSection } from "../worker.ts";
 import { FAKE_VOICES } from "./fake-speech.ts";
 
@@ -203,5 +205,97 @@ describe("how far voice mode is set up", () => {
 		);
 		assert.equal(state(here, { ...off, phase: "ready" }, true), "ready");
 		assert.equal(state({ own: false, asked: false }, off, false), "elsewhere");
+	});
+});
+
+describe("walkie-talkie mode's words", () => {
+	const words = { wake: "walkie", end: "over" };
+
+	it("ignores what is said before the wake word and gathers what follows it", () => {
+		assert.deepEqual(stepWalkie(WALKIE_IDLE, "just thinking out loud", words), {
+			state: WALKIE_IDLE,
+			send: undefined,
+		});
+		const first = stepWalkie(WALKIE_IDLE, "Walkie, let's fix the login bug", words);
+		assert.deepEqual(first, { state: { awake: true, draft: "let's fix the login bug" }, send: undefined });
+		const second = stepWalkie(first.state, "the button does nothing.", words);
+		assert.deepEqual(second, {
+			state: { awake: true, draft: "let's fix the login bug the button does nothing." },
+			send: undefined,
+		});
+		assert.deepEqual(stepWalkie(second.state, "Over.", words), {
+			state: WALKIE_IDLE,
+			send: "let's fix the login bug the button does nothing.",
+		});
+	});
+
+	it("starts and ends a message in one utterance", () => {
+		assert.deepEqual(stepWalkie(WALKIE_IDLE, "walkie open the docs over", words), {
+			state: WALKIE_IDLE,
+			send: "open the docs",
+		});
+		assert.deepEqual(stepWalkie(WALKIE_IDLE, "walkie over", words), { state: WALKIE_IDLE, send: undefined });
+	});
+
+	it("sends nothing without the wake word, and a bare end word sends what was gathered", () => {
+		assert.deepEqual(stepWalkie(WALKIE_IDLE, "over", words), { state: WALKIE_IDLE, send: undefined });
+		const gathered = stepWalkie(WALKIE_IDLE, "walkie fix the tests", words);
+		assert.equal(gathered.state.draft, "fix the tests");
+		assert.deepEqual(stepWalkie(gathered.state, "over", words), {
+			state: WALKIE_IDLE,
+			send: "fix the tests",
+		});
+	});
+
+	it("takes its words in any case and its own wake and end phrases", () => {
+		const custom = { wake: "hey pi", end: "send it" };
+		const first = stepWalkie(WALKIE_IDLE, "Hey Pi, what's the time", custom);
+		assert.deepEqual(first.state, { awake: true, draft: "what's the time" });
+		assert.deepEqual(stepWalkie(first.state, "send it", custom), {
+			state: WALKIE_IDLE,
+			send: "what's the time",
+		});
+	});
+
+	it("matches words whole only", () => {
+		assert.deepEqual(stepWalkie(WALKIE_IDLE, "walkietalkie is not the word", words).state, WALKIE_IDLE);
+		const awake = stepWalkie(WALKIE_IDLE, "walkie start", words);
+		const notEnd = stepWalkie(awake.state, "hand it over to me", words);
+		assert.equal(notEnd.send, undefined);
+		assert.equal(notEnd.state.draft, "start hand it over to me");
+	});
+
+	it("takes a word the recognizer misheard a letter off, the first letter the same", () => {
+		const awake = stepWalkie(WALKIE_IDLE, "walkie fix the login bug", words);
+		assert.deepEqual(stepWalkie(awake.state, "ova", words), {
+			state: WALKIE_IDLE,
+			send: "fix the login bug",
+		});
+		const second = stepWalkie(WALKIE_IDLE, "walkie plan the meeting", words);
+		assert.equal(stepWalkie(second.state, "ever", words).send, undefined);
+		assert.equal(stepWalkie(WALKIE_IDLE, "walking to the store", words).state.awake, false);
+	});
+});
+
+describe("an answer as speech requests", () => {
+	it("splits the Markdown into speakable sentences, grouped up to the limit", () => {
+		const chunks = speechChunks(
+			"# Title\n\nFirst sentence. Second sentence.\n\n```ts\nconst x = 1;\n```\n\nLast one!",
+			40,
+		);
+		assert.deepEqual(chunks, ["Title First sentence. Second sentence.", "Last one!"]);
+		assert.ok(chunks.every((chunk) => chunk.length <= 40));
+	});
+
+	it("cuts a sentence longer than one request at a word boundary", () => {
+		const sentence = `${"word ".repeat(20).trim()}.`;
+		const chunks = speechChunks(sentence, 30);
+		assert.ok(chunks.length > 1);
+		assert.ok(chunks.every((chunk) => chunk.length <= 30));
+		assert.equal(chunks.join(" "), sentence);
+	});
+
+	it("nothing speakable gives no requests", () => {
+		assert.deepEqual(speechChunks("```\ncode only\n```\n\n---\n", 2000), []);
 	});
 });

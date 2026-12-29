@@ -2,14 +2,17 @@
 // them, in every conversation and on every browser (preferences): the voice (a sheet; a
 // tap picks one and plays it), the language it speaks, the speed, and the pause before what they said is sent. A pick is saved at once; the speed and the language play the voice again.
 
-import { Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Stack, Text } from "@earendil-works/elanor-react";
 import {
+	ActionRow,
 	CheckIcon,
 	ChoiceRow,
 	ErrorLine,
+	InputRow,
 	PickRow,
 	RowList,
 	SheetFrame,
+	SwitchRow,
 	useAction,
 	useHeld,
 	useMessages,
@@ -17,11 +20,24 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
+import { useState } from "react";
 import { languagesOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
-import { ENGINE, PausePreference, type VoiceChoice, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import {
+	CuePreference,
+	DictationPreference,
+	ENGINE,
+	PausePreference,
+	type VoiceChoice,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+	type WalkieChoice,
+	WalkiePreference,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { playSample, stopSample } from "./page-fetch.ts";
 import { useFailureText } from "./speech-failure.tsx";
+import { playCue, unlockCues } from "./voice/cues.ts";
 
 /** What the section reads of the speech service. */
 const SERVICE_READ = ["configured", "voices", "failure"] as const;
@@ -58,7 +74,19 @@ function Choices({ voices }: { readonly voices: Voices | null }) {
 	const sheet = useSheet();
 	const [choice, setChoice] = usePreference(VoicePreference);
 	const [pause, setPause] = usePreference(PausePreference);
+	const [walkie, setWalkie] = usePreference(WalkiePreference);
+	const [dictation, setDictation] = usePreference(DictationPreference);
+	const [cues, setCues] = usePreference(CuePreference);
+	const [wake, setWake] = useState<string | undefined>(undefined);
+	const [endWord, setEndWord] = useState<string | undefined>(undefined);
 	const action = useAction();
+	const shownWake = wake ?? walkie.wake;
+	const shownEnd = endWord ?? walkie.end;
+	const wakeNext = shownWake.trim();
+	const endNext = shownEnd.trim();
+	const dirtyWake = wake !== undefined && wakeNext !== walkie.wake;
+	const dirtyEnd = endWord !== undefined && endNext !== walkie.end;
+	const saveWalkie = (next: WalkieChoice) => void action.overlap((ctx) => setWalkie(next, ctx));
 	const { voice, language, speed } = resolved(voices, choice);
 	const languages = languagesOf(voices);
 	const voiceName = voices?.voices.find((option) => option.id === voice)?.name;
@@ -109,6 +137,100 @@ function Choices({ voices }: { readonly voices: Voices | null }) {
 						label: t("seconds", value.toFixed(1)),
 					}))}
 					value={String(pause)}
+				/>
+			</RowList>
+			<RowList data={{ "data-voice-walkie": "" }}>
+				<SwitchRow
+					checked={walkie.on}
+					data={{ "data-voice-walkie-on": String(walkie.on) }}
+					description={t("walkieHint", walkie.wake, walkie.end)}
+					label={t("walkie")}
+					onChange={(on) => saveWalkie({ ...walkie, on })}
+				/>
+				{walkie.on ? (
+					<>
+						<InputRow
+							data={{ "data-voice-walkie-wake": shownWake }}
+							description={t("walkieWakeHint")}
+							end={
+								dirtyWake ? (
+									<Button
+										disabled={wakeNext === ""}
+										hierarchy="secondary"
+										onClick={() => {
+											if (wakeNext === "") return;
+											saveWalkie({ ...walkie, wake: wakeNext });
+											setWake(undefined);
+										}}
+									>
+										{t("save")}
+									</Button>
+								) : undefined
+							}
+							label={t("walkieWake")}
+							onChange={setWake}
+							onSubmit={() => {
+								if (!dirtyWake || wakeNext === "") return;
+								saveWalkie({ ...walkie, wake: wakeNext });
+								setWake(undefined);
+							}}
+							value={shownWake}
+						/>
+						<InputRow
+							data={{ "data-voice-walkie-end": shownEnd }}
+							description={t("walkieEndHint")}
+							end={
+								dirtyEnd ? (
+									<Button
+										disabled={endNext === ""}
+										hierarchy="secondary"
+										onClick={() => {
+											if (endNext === "") return;
+											saveWalkie({ ...walkie, end: endNext });
+											setEndWord(undefined);
+										}}
+									>
+										{t("save")}
+									</Button>
+								) : undefined
+							}
+							label={t("walkieEnd")}
+							onChange={setEndWord}
+							onSubmit={() => {
+								if (!dirtyEnd || endNext === "") return;
+								saveWalkie({ ...walkie, end: endNext });
+								setEndWord(undefined);
+							}}
+							value={shownEnd}
+						/>
+					</>
+				) : null}
+			</RowList>
+			<RowList data={{ "data-voice-dictation": "" }}>
+				<SwitchRow
+					checked={dictation.read}
+					data={{ "data-voice-read-replies": String(dictation.read) }}
+					description={t("readRepliesHint")}
+					label={t("readReplies")}
+					onChange={(read) => void action.overlap((ctx) => setDictation({ read }, ctx))}
+				/>
+				<SwitchRow
+					checked={cues}
+					data={{ "data-voice-cues": String(cues) }}
+					description={t("cuesHint")}
+					label={t("cues")}
+					onChange={(on) => void action.overlap((ctx) => setCues(on, ctx))}
+				/>
+				<ActionRow
+					data={{ "data-voice-cue-test": "" }}
+					label={t("cueTest")}
+					onChoose={() => {
+						unlockCues();
+						playCue("ready");
+						setTimeout(() => playCue("heard"), 900);
+						setTimeout(() => playCue("again"), 1700);
+						setTimeout(() => playCue("error"), 2400);
+					}}
 				/>
 			</RowList>
 			<ErrorLine text={action.error} />

@@ -12,7 +12,7 @@
 // are read aloud in the person's voice (their preference), and the prompt asks for spoken answers while it runs
 // (`VoiceMode`, on the session's worker).
 
-import { IconButton, Tooltip } from "@earendil-works/elanor-react";
+import { Composer, IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { type Context, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
@@ -29,10 +29,19 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
-import { MicIcon, MicOffIcon } from "./icons.tsx";
+import {
+	CuePreference,
+	PausePreference,
+	VoiceMode,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+	WalkiePreference,
+} from "./contract.ts";
+import { LiveIcon, LiveMutedIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
+import { dictationState, subscribeDictation } from "./voice/dictation.ts";
 import { microphoneError, type VoiceChat, VoiceEngine, type VoicePhase } from "./voice/engine.ts";
 import styles from "./voice.module.css";
 import { SetupSheet, tapOf, useSetupText } from "./voice-setup.tsx";
@@ -41,7 +50,7 @@ import { SetupSheet, tapOf, useSetupText } from "./voice-setup.tsx";
  * The engines of the conversations shown in this page, by `session#conversation`, and a count of their changes: what
  * the line under the composer follows.
  */
-const live = {
+export const live = {
 	engines: new Map<string, VoiceEngine>(),
 	listeners: new Set<() => void>(),
 	version: 0,
@@ -66,6 +75,7 @@ const STATUS_READ = ["setup"] as const;
  */
 export function VoiceStatus({ where }: ComposerButtonProps) {
 	useSyncExternalStore(live.subscribe, () => live.version);
+	const dictation = useSyncExternalStore(subscribeDictation, dictationState);
 	const service = useHeld(VoiceService, NO_PARAMS, STATUS_READ);
 	const setup = service.kind === "ready" ? service.held.data.setup : undefined;
 	const setupText = useSetupText()(setup);
@@ -85,6 +95,14 @@ export function VoiceStatus({ where }: ComposerButtonProps) {
 			</span>
 		);
 	}
+	// A dictation that ended badly (its microphone refused, the speech service gone): why, until the next one.
+	if (dictation.error !== undefined) {
+		return (
+			<span aria-live="polite" className={styles.failed} data-voice-line="error" role="alert">
+				{dictation.error}
+			</span>
+		);
+	}
 	// Only an error, while it lasts (a failure that turned voice mode off stays until the next start); the orb shows
 	// the state.
 	const error = engine?.error;
@@ -99,6 +117,11 @@ export function VoiceStatus({ where }: ComposerButtonProps) {
 /** Every engine made in this page, by conversation (several composers may show one). */
 const all = new Map<string, Set<VoiceEngine>>();
 
+/** Whether voice mode (live) runs in the conversation `session#conversation` in this page. */
+export function voiceModeRunning(session: string, conversation: string): boolean {
+	return [...(all.get(`${session}#${conversation}`) ?? [])].some((engine) => engine.running);
+}
+
 /** Whether another engine of conversation `key` runs: its microphone would hear the same answers. */
 function othersRunning(key: string, engine: VoiceEngine): boolean {
 	return [...(all.get(key) ?? [])].some((other) => other !== engine && other.running);
@@ -110,9 +133,9 @@ function stopOthers(key: string, engine: VoiceEngine): void {
 }
 
 /** The composer's voice control: only in a session's conversation. */
-export function VoiceButton({ where }: ComposerButtonProps) {
+export function VoiceButton({ where, insert }: ComposerButtonProps) {
 	if (where.session === undefined || where.conversation === undefined) return null;
-	return <VoiceControl conversation={where.conversation} session={where.session} />;
+	return <VoiceControl conversation={where.conversation} insert={insert} session={where.session} />;
 }
 
 /** What the control reads of the speech service: how far it is set up, and its voices (the engine's choice). */
@@ -164,12 +187,16 @@ async function waitFor(key: string): Promise<void> {
 function VoiceControl({
 	session,
 	conversation,
+	insert,
 }: {
 	readonly session: SessionId;
 	readonly conversation: ConversationKey;
+	readonly insert: ComposerButtonProps["insert"];
 }) {
 	// What this page remembers of its conversations (a wait for voice mode, a refused microphone) shows here too.
 	useSyncExternalStore(live.subscribe, () => live.version);
+	// While dictation records, the composer is its own (the cross, the wave, the check): voice mode's button steps aside.
+	const dictating = useSyncExternalStore(subscribeDictation, dictationState).status === "recording";
 	const { t } = useMessages(messages);
 	const params = useMemo(() => ({ session, conversation }), [session, conversation]);
 	const service = useHeld(VoiceService, NO_PARAMS, SERVICE_READ);
@@ -184,12 +211,47 @@ function VoiceControl({
 	const sheet = useSheet();
 	const [choice] = usePreference(VoicePreference);
 	const [pause] = usePreference(PausePreference);
+	const [walkie] = usePreference(WalkiePreference);
+	const [cues] = usePreference(CuePreference);
 	const voices = serviceHeld?.data.voices ?? null;
 	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode, ready });
 	const key = `${session}#${conversation}`;
 
 	// The person's pause reaches the room (again after each welcome: the engine keeps it).
 	useEffect(() => engine.setPause(pause), [engine, pause]);
+
+	// The person's walkie-talkie mode and its words reach the engine.
+	useEffect(() => engine.setWalkie(walkie.on, walkie), [engine, walkie]);
+
+	// The person's sound cues reach the engine.
+	useEffect(() => engine.setCues(cues), [engine, cues]);
+
+	// Walkie-talkie mode gathers into the composer's text box (each new part inserted as it is heard); the end word
+	// sends through the composer, as a press of Send does.
+	const composer = Composer.useActions();
+	const walkieInserted = useRef("");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: engine.walkieDraft and engine.walkieSubmit are the changes followed.
+	useEffect(() => {
+		const draft = engine.walkieDraft;
+		if (draft !== undefined && draft !== walkieInserted.current) {
+			if (draft.startsWith(walkieInserted.current)) {
+				const delta = draft.slice(walkieInserted.current.length).trim();
+				if (delta !== "") insert(delta);
+			}
+			walkieInserted.current = draft;
+		}
+		const submit = engine.takeWalkieSubmit();
+		if (submit !== undefined) {
+			const missing = submit.startsWith(walkieInserted.current)
+				? submit.slice(walkieInserted.current.length).trim()
+				: "";
+			if (missing !== "") insert(missing);
+			walkieInserted.current = "";
+			composer.submit();
+		} else if (draft === undefined) {
+			walkieInserted.current = "";
+		}
+	}, [engine, engine.walkieDraft, engine.walkieSubmit, insert, composer]);
 
 	// The orb follows the sound frame by frame, outside React.
 	const orb = useRef<HTMLSpanElement>(null);
@@ -233,6 +295,7 @@ function VoiceControl({
 
 	const waiting = remembered.has(key) && !on;
 	const tap = on ? "toggle" : tapOf(setup?.state, waiting);
+	if (dictating) return null;
 	if (serviceHeld === undefined || tap === "none" || feed?.can.send === undefined) return null;
 	const wait = () => {
 		if (!remembered.has(key)) void waitFor(key);
@@ -278,6 +341,14 @@ function VoiceControl({
 				: `${title}. ${t("voiceOff")}`;
 	return (
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
+			{/* Walkie-talkie mode's hint, in a small bubble above the orb: the wake word before, the end word while awake. */}
+			{on && engine.walkieOn ? (
+				<span className={styles.walkieHint} data-voice-walkie-hint="">
+					{engine.walkieAwake
+						? t("walkieSend", engine.walkieWords.end)
+						: t("walkieStart", engine.walkieWords.wake)}
+				</span>
+			) : null}
 			{on ? (
 				<IconButton
 					aria-label={engine.muted ? t("unmute") : t("mute")}
@@ -288,7 +359,7 @@ function VoiceControl({
 					hierarchy="tertiary"
 					onClick={() => engine.setMuted(!engine.muted)}
 				>
-					{engine.muted ? <MicOffIcon /> : <MicIcon />}
+					{engine.muted ? <LiveMutedIcon /> : <LiveIcon />}
 				</IconButton>
 			) : null}
 			<Tooltip.Root>
@@ -305,7 +376,7 @@ function VoiceControl({
 						/>
 					}
 				>
-					{on ? <span className={styles.orb} data-phase={phase} ref={orb} /> : <MicIcon />}
+					{on ? <span className={styles.orb} data-phase={phase} ref={orb} /> : <LiveIcon />}
 					{on || (setup?.state !== "downloading" && setup?.state !== "starting") ? null : (
 						<span
 							aria-hidden

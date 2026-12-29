@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "badlogic.voice",
-	"version": "0.2.1",
+	"version": "0.3.0",
 	"title": "Voice mode",
 	"description": "Talk to a session's agent by voice: a microphone button in every session's composer streams your speech to a speech service, each finished utterance is sent as your message, and the agent's answers are read aloud sentence by sentence. Talking over an answer stops it; saying \"stop\" also stops the agent.",
 	"requires": ["pi.harness", "pi.preferences", "pi.secrets", "pi.sessions", "pi.sign-in", "pi.transcript"]

@@ -33,6 +33,7 @@ import { type Watchable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { Action, ConversationView } from "@earendil-works/pi-roam/v1/web";
 import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
+import { cueOutcome, cuesState, playCue, startThinking, stopThinking, unlockCues } from "./cues.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, echoCancellationFor } from "./policy.ts";
@@ -50,6 +51,7 @@ import {
 } from "./protocol.ts";
 import { isStopCommand, SpeechChunker } from "./speech-text.ts";
 import { PendingTranscripts, voiceMessage } from "./transcripts.ts";
+import { stepWalkie, WALKIE_IDLE, type WalkieState, type WalkieWords } from "./walkie.ts";
 
 /**
  * `preparing`: an answer's speech is asked for and nothing plays yet; `speaking`: the speech stream is open;
@@ -74,7 +76,7 @@ export type VoiceRoom = { address: () => Promise<string> };
  * Calls `listener` with `watchable`'s value now and at each change, until the answer is called; the watch made through
  * `run`, its refusal told to `refused` in its words (unless the answer was called first).
  */
-function follow<T>(
+export function follow<T>(
 	watchable: Watchable<T>,
 	run: Action["overlap"],
 	listener: (value: T) => void,
@@ -200,6 +202,16 @@ export class VoiceEngine {
 	saying: string | undefined;
 	/** The last error and when it happened (kept after `error` clears, for the settings sheet). */
 	lastError: { message: string; at: number } | undefined;
+	/** Walkie-talkie mode: on, and its words (the person's preference, through `setWalkie`). */
+	walkieOn = false;
+	walkieWords: WalkieWords = { wake: "walkie", end: "over" };
+	/** It woke on its wake word and gathers: pauses don't send; the end word sends everything gathered. */
+	walkieAwake = false;
+	/** What walkie-talkie mode gathered and has not sent, while there is something (the page puts it in the text box). */
+	walkieDraft: string | undefined;
+	/** The message the end word finished: the page sends it through the composer (`takeWalkieSubmit`). */
+	walkieSubmit: string | undefined;
+	#walkie: WalkieState = WALKIE_IDLE;
 	/** The browser holds the audio back (a suspended AudioContext): a tap on the orb calls `unblock()`. */
 	audioBlocked = false;
 
@@ -229,6 +241,8 @@ export class VoiceEngine {
 	#unsubscribe: (() => void) | undefined;
 	#heardTimer: ReturnType<typeof setTimeout> | undefined;
 	#errorTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Sound cues on (the person's preference, through `setCues`): soft chimes on the engine's changes of phase. */
+	#cues = true;
 	readonly #bargeInDetector = new BargeInDetector(targetSttSampleRate);
 	readonly #resampler = new Pcm16kResampler();
 	readonly #interruption = new Interruption({
@@ -373,6 +387,32 @@ export class VoiceEngine {
 		return [...this.#talking].map((id) => this.#members.get(id)?.name ?? id);
 	}
 
+	/**
+	 * The person's walkie-talkie mode and its words. Turning it off, or changing its words, drops what it gathered
+	 * unsent.
+	 */
+	setWalkie(on: boolean, words: WalkieWords): void {
+		if (on === this.walkieOn && words.wake === this.walkieWords.wake && words.end === this.walkieWords.end) return;
+		this.walkieOn = on;
+		this.walkieWords = { wake: words.wake, end: words.end };
+		this.#resetWalkie();
+		if (this.#running) this.#update();
+	}
+
+	#resetWalkie(): void {
+		this.#walkie = WALKIE_IDLE;
+		this.walkieAwake = false;
+		this.walkieDraft = undefined;
+		this.walkieSubmit = undefined;
+	}
+
+	/** The message walkie-talkie mode finished, cleared: the composer's page sends it (the text box holds it). */
+	takeWalkieSubmit(): string | undefined {
+		const text = this.walkieSubmit;
+		this.walkieSubmit = undefined;
+		return text;
+	}
+
 	/** This person's "Pause before sending" (seconds of silence that end an utterance): the room is told. */
 	setPause(seconds: number): void {
 		this.#pause = seconds;
@@ -422,6 +462,8 @@ export class VoiceEngine {
 	/** Starts listening; call from a user gesture (microphone permission, audio playback). */
 	async start(): Promise<void> {
 		if (this.#running) return;
+		// The cue context comes in this tap, so the browser lets it play later.
+		unlockCues();
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
@@ -532,6 +574,7 @@ export class VoiceEngine {
 	/** Resumes blocked audio; call from a user gesture (a tap on the orb). */
 	unblock(): void {
 		this.#log("unblock tapped");
+		unlockCues();
 		for (const context of [this.#playback.existingContext, this.#micAudioContext])
 			void context
 				?.resume()
@@ -579,6 +622,7 @@ export class VoiceEngine {
 		this.#bargeInDetector.resetStreaming();
 		this.#interruption.reset();
 		this.#resampler.reset();
+		this.#resetWalkie();
 		this.heard = undefined;
 		this.level = 0;
 		removeEventListener("pagehide", this.#onHide);
@@ -814,7 +858,7 @@ export class VoiceEngine {
 			// Words, or nothing: noise and the agent's own speech heard back are never sent; a final the next utterance
 			// already follows waits for it (interruption.ts).
 			const message = this.#interruption.final(text);
-			if (message.text) this.#deliver(message.text, message.stopped);
+			if (message.text) this.#receive(message.text, message.stopped);
 		}
 		this.#update();
 	}
@@ -822,7 +866,34 @@ export class VoiceEngine {
 	/** Forgets the utterances in progress; what was held of them is still this person's message. */
 	#forgetUtterances(): void {
 		const held = this.#interruption.reset();
-		if (held.text) this.#deliver(held.text, held.stopped);
+		if (held.text) this.#receive(held.text, held.stopped);
+	}
+
+	/**
+	 * Words to send: in walkie-talkie mode they are first gathered from the wake word and sent with the end word
+	 * (`walkie.ts`); else, or when the end word came, this person's message through `#deliver`.
+	 */
+	#receive(text: string, stopped: boolean): void {
+		if (!this.walkieOn) {
+			this.#deliver(text, stopped);
+			return;
+		}
+		const was = this.#walkie;
+		const step = stepWalkie(was, text, this.walkieWords);
+		this.#walkie = step.state;
+		this.walkieAwake = step.state.awake;
+		this.walkieDraft = step.state.awake && step.state.draft !== "" ? step.state.draft : undefined;
+		if (step.send !== undefined) {
+			this.#log(`walkie-talkie: sending ${step.send.length} chars`);
+			this.walkieSubmit = step.send;
+		} else if (step.state.awake) {
+			this.#log(`walkie-talkie: gathered ${step.state.draft.length} chars`);
+		} else if (was.awake) {
+			this.#log("walkie-talkie: nothing to send; idle again");
+		} else {
+			this.#log("walkie-talkie: no wake word; not sent");
+		}
+		this.#update();
 	}
 
 	/** A final transcript with words: a stop command, or this person's message. */
@@ -962,7 +1033,9 @@ export class VoiceEngine {
 			const sentences = chunker.push(answer.text, answer.done || answer.closed);
 			if (this.#producer()) for (const sentence of sentences) this.#enqueue(answer.key, sentence);
 			if (sentences.length > 0 || answer.done)
-				this.#log(`answer ${answer.key}: ${sentences.length} sentences queued${answer.done ? ", done" : ""}`);
+				this.#log(
+					`answer ${answer.key}: ${sentences.length} sentences queued${answer.done ? ", done" : ""} (${answer.text.length} chars: ${JSON.stringify(answer.text.slice(0, 50))})`,
+				);
 			if (answer.done) {
 				this.#chunkers.delete(answer.key);
 				this.#sentenceIndex.delete(answer.key);
@@ -1278,10 +1351,51 @@ export class VoiceEngine {
 		this.#set(phase);
 	}
 
+	/** Sound cues on or off (the person's preference). */
+	setCues(on: boolean): void {
+		this.#log(`cues: ${on}`);
+		this.#cues = on;
+		if (!on) stopThinking();
+		else this.#thinkingBed(this.phase);
+	}
+
+	/** The quiet thinking bed plays while it thinks or works (cues on); stops on any other phase. */
+	/** The thinking bed plays for as long as it thinks or works (cues on); the microphone stays live, so talking
+	 * over it interrupts as it always did. The bed is a soft, noise-like hush (`cue-sound.ts`), not a tune: the
+	 * room's speech detector has nothing in it to take for words. */
+	#thinkingBed(phase: VoicePhase): void {
+		if (this.#cues && this.#running && (phase === "thinking" || phase === "working")) startThinking();
+		else stopThinking();
+	}
+
+	/**
+	 * The cues of a change of phase (`was` to `now`): ready when the microphone opens (connecting to listening),
+	 * heard when the agent starts thinking, again when it listens after answering, error on a failure. No repeating
+	 * cue: a beep that keeps coming sounds like an alarm.
+	 */
+	#cue(was: VoicePhase, now: VoicePhase): void {
+		if (!this.#cues || was === now) return;
+		const play = (cue: "ready" | "heard" | "again" | "error") => {
+			this.#log(`cue: ${cue} (${cuesState()}) ${playCue(cue)}`);
+			setTimeout(() => this.#log(`cue ${cue} outcome: ${cueOutcome()}`), 600);
+		};
+		if (now === "listening") {
+			if (was === "connecting") play("ready");
+			else if (was === "speaking" || was === "preparing" || was === "thinking" || was === "working") play("again");
+		} else if ((now === "thinking" || now === "working") && was !== "thinking" && was !== "working") {
+			play("heard");
+		} else if (now === "error") {
+			play("error");
+		}
+	}
+
 	#set(phase: VoicePhase): void {
+		const was = this.phase;
 		this.phase = phase;
 		// The sentence said stays while it is said, and goes once the speech stops.
 		if (phase !== "speaking" && phase !== "preparing") this.saying = undefined;
+		this.#cue(was, phase);
+		this.#thinkingBed(phase);
 		this.#onChange();
 	}
 }

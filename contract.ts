@@ -252,6 +252,53 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
 	default: DEFAULT_PAUSE,
 });
 
+/**
+ * The person's walkie-talkie mode: voice mode's microphone stays on, but nothing is sent when pauses come; what they
+ * say is gathered from the wake word ("walkie …") and sent as one message when they end with the end word ("… over").
+ * Off: each utterance is sent as it always was.
+ */
+export const WalkieChoice = obj({
+	on: bool(),
+	wake: str({ min: 1, max: 40 }),
+	end: str({ min: 1, max: 40 }),
+});
+export type WalkieChoice = Static<typeof WalkieChoice>;
+
+/** Walkie-talkie mode's words and switch as they start. */
+export const WALKIE_DEFAULT: WalkieChoice = { on: false, wake: "walkie", end: "over" };
+
+/** The person's walkie-talkie mode and its words. */
+export const WalkiePreference = voicePlugin.preference<WalkieChoice>("walkie", {
+	version: 1,
+	schema: WalkieChoice,
+	default: WALKIE_DEFAULT,
+});
+
+/**
+ * The person's dictation: the microphone beside Send records what they say into the text box (not sent, the prompt
+ * unchanged). `read`: after a dictated message is sent, read the reply aloud and ask the agent for short spoken
+ * answers (the voice prompt section), as voice mode does.
+ */
+export const DictationChoice = obj({ read: bool() });
+export type DictationChoice = Static<typeof DictationChoice>;
+
+/** Dictation's switch as it starts: the reply stays text. */
+export const DICTATION_DEFAULT: DictationChoice = { read: false };
+
+/** The person's dictation setting: whether its replies are read aloud. */
+export const DictationPreference = voicePlugin.preference<DictationChoice>("dictation", {
+	version: 1,
+	schema: DictationChoice,
+	default: DICTATION_DEFAULT,
+});
+
+/** The person's sound cues in live voice mode: soft chimes when the microphone opens, thinking starts, and listening resumes. */
+export const CuePreference = voicePlugin.preference<boolean>("cues", {
+	version: 1,
+	schema: bool(),
+	default: true,
+});
+
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */
 export const ROOM_PATH = voicePlugin.route("room");
 
@@ -260,6 +307,12 @@ export const SAMPLE_PATH = voicePlugin.route("sample");
 
 /** `POST <LOG_PATH>` `{ client, events: [{ t, message }] }`: the page's voice diagnostics, into the server's log. */
 export const LOG_PATH = voicePlugin.route("log");
+
+/** `POST <TTS_PATH>`: text to read aloud, answered audio/wav, for a signed-in person (an answer's speak button). */
+export const TTS_PATH = voicePlugin.route("tts");
+
+/** `GET <CUE_PATH>/<cue>.wav`: voice mode's cue sounds as audio/wav (public: the page's audio elements carry no token). */
+export const CUE_PATH = voicePlugin.route("cue");
 
 /** `POST <TOKEN_PATH>/<nonce>`: the token drop's address (`SpeechKind.tokenDrop`), the token as the body. */
 export const TOKEN_PATH = voicePlugin.route("token");

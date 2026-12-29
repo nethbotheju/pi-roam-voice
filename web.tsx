@@ -3,19 +3,24 @@
 // switches, and the texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, CloudIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { CheckRow, CloudIcon, Components, componentOf, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
-import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AnswerFoot, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { SPEECH_SWITCHES, SpeechKind, SpeechToolsKind } from "./contract.ts";
+import { DictateButton } from "./dictate-button.tsx";
 import { MicIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { voicePlugin } from "./plugin.ts";
+import { SpeakAnswerFoot } from "./speak-answer.tsx";
 import { SETTINGS_READ, SpeechSettings } from "./speech-settings.tsx";
 import { VoiceButton, VoiceStatus } from "./voice-button.tsx";
 import { VoiceSection } from "./voice-settings.tsx";
 
 export default defineFacet((_host, self) => {
+	// Every finished answer's foot gets the speak button (the built-in foot's pieces plus it).
+	self.contribute(Components, [componentOf(AnswerFoot, SpeakAnswerFoot, { replaces: true })]);
+	composerPart(self, { slot: "controls", part: voicePlugin.id("dictate"), component: DictateButton });
 	composerPart(self, { slot: "controls", part: voicePlugin.id("mic"), component: VoiceButton });
 	composerPart(self, { slot: "below", part: voicePlugin.id("status"), component: VoiceStatus });
 	preferenceSection(self, {

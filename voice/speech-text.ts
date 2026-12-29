@@ -101,6 +101,39 @@ export class SpeechChunker {
 	}
 }
 
+/**
+ * A whole answer as requests for the speech service: its speakable sentences, joined up to `max` characters each (a
+ * sentence longer than that is cut at word boundaries). Nothing speakable gives no requests.
+ */
+export function speechChunks(markdown: string, max: number): string[] {
+	const chunker = new SpeechChunker();
+	const chunks: string[] = [];
+	let current = "";
+	const flush = () => {
+		if (current !== "") chunks.push(current);
+		current = "";
+	};
+	for (const sentence of chunker.push(markdown, true)) {
+		let rest = sentence;
+		while (rest.length > max) {
+			flush();
+			let cut = rest.lastIndexOf(" ", max);
+			if (cut <= 0) cut = max;
+			chunks.push(rest.slice(0, cut).trim());
+			rest = rest.slice(cut).trim();
+		}
+		if (rest === "") continue;
+		if (current === "") current = rest;
+		else if (current.length + 1 + rest.length <= max) current = `${current} ${rest}`;
+		else {
+			flush();
+			current = rest;
+		}
+	}
+	flush();
+	return chunks;
+}
+
 /** Utterances that stop the agent and its speech instead of being sent. */
 const STOP = new Set([
 	"stop",

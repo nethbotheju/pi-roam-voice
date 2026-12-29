@@ -183,3 +183,139 @@
 		min-block-size: var(--semantic-dimension-size-x-large);
 	}
 }
+
+/* An answer's foot with the speak button (speak-answer.tsx): the built-in foot's look (the transcript's rows.module.css),
+   at the same sizes, gaps and dimming. */
+.answerFoot {
+	--action-gap: 0px;
+	display: flex;
+	align-items: center;
+	gap: calc(var(--action-gap) + (var(--semantic-dimension-size-small) - var(--semantic-dimension-size-icon)) / 2);
+	color: var(--semantic-color-icon-secondary);
+}
+
+@media not (pointer: coarse) {
+	.answerFoot {
+		--semantic-dimension-size-icon: var(--semantic-dimension-size-x-small);
+	}
+}
+
+@media (pointer: coarse) {
+	.answerFoot {
+		--action-gap: var(--semantic-dimension-space-gap-small);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.answerFoot[data-arrived] {
+		animation: arrive var(--semantic-transition-fade-content-duration)
+			var(--semantic-transition-fade-content-timing-function) backwards;
+	}
+}
+
+@keyframes arrive {
+	from {
+		opacity: 0;
+	}
+}
+
+.answerActions {
+	display: flex;
+	align-items: center;
+	gap: var(--action-gap);
+	margin: 0;
+	margin-inline-start: calc((var(--semantic-dimension-size-icon) - var(--semantic-dimension-size-small)) / 2);
+}
+
+.answerActions svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.answerActions > * {
+	inline-size: auto;
+	block-size: auto;
+	min-inline-size: var(--semantic-dimension-size-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	margin: 0;
+	transition: opacity var(--semantic-transition-fade-content-duration)
+		var(--semantic-transition-fade-content-timing-function);
+}
+
+/* Elanor's 60%: dimmed, still read as live (its disabled 40% reads as off). */
+.answerActions > :not(:disabled) {
+	opacity: var(--semantic-number-opacity-message-pending);
+}
+
+.answerActions > :not(:disabled):is(:hover, :focus-visible, :active) {
+	opacity: 1;
+}
+
+/* On a touch screen each action gets a finger's target through an unseen area around it (the built-in foot's too). */
+@media (pointer: coarse) {
+	.answerFoot {
+		margin-block-start: calc((var(--semantic-dimension-size-x-large) - var(--semantic-dimension-size-small)) / 2);
+		padding-block-end: calc((var(--semantic-dimension-size-x-large) - var(--semantic-dimension-size-small)) / 2);
+	}
+
+	.answerActions > * {
+		position: relative;
+	}
+
+	.answerActions > *::after {
+		content: "";
+		position: absolute;
+		inset-block: calc((var(--semantic-dimension-size-x-large) - 100%) / -2);
+		inset-inline: calc(var(--action-gap) / -2);
+	}
+}
+
+/* Dictation in the composer: the cross, the wave of the microphone's loudness, the check. */
+.dictating {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.wave {
+	--level: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	inline-size: 64px;
+	block-size: 24px;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.waveBar {
+	inline-size: 3px;
+	border-radius: 2px;
+	block-size: calc(4px + var(--level) * 18px * var(--bar));
+	background: currentColor;
+	transition: block-size 80ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.waveBar {
+		transition: none;
+	}
+}
+
+/* Walkie-talkie mode's hint: a small bubble above the orb (the end word while it gathers, the wake word before). */
+.walkieHint {
+	position: absolute;
+	inset-block-end: calc(100% + 6px);
+	inset-inline-start: 50%;
+	transform: translateX(-50%);
+	z-index: 1;
+	padding: 2px 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 6px;
+	background: var(--semantic-color-background-canvas);
+	box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
+	pointer-events: none;
+}

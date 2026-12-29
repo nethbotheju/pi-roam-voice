@@ -1,3 +1,27 @@
+## [0.3.0]
+
+Local fork of badlogic/pi-roam-voice (keeps the plugin's name so a Pi's voice data and settings stay). Two additions:
+
+### Added
+
+- **Read aloud on every answer:** a finished answer's foot has a speaker next to Copy and Quote. A tap reads the answer
+  aloud in the person's voice (the same speech service and voice as voice mode); while it reads, the speaker is a
+  pause: a tap pauses, another tap resumes; another answer's button stops it.
+- **Walkie-talkie mode** (Voice settings, off by default): the microphone stays on, but pauses no longer send. Say the
+  wake word ("walkie" by default) to begin; everything said is gathered (a line under the composer shows it); say the
+  end word ("over" by default) and it is sent as one message. Both words can be changed. Speech without the wake word
+  is not sent. Stopping the agent still works. What it gathers is put into the composer's text box as it goes, and
+  the end word sends through the composer.
+- **Dictation:** a microphone beside voice mode records into the text box. While it records the composer shows a cross
+  (drop it), the sound's wave and a check (use it); a long pause after words finishes it too. What was said is put into
+  the text box as a draft, not sent, and the prompt is not changed.
+- **Read replies aloud** (Voice settings, off by default): with it, the answer to a dictated message is read aloud and
+  the voice prompt section is on while waiting for it.
+- **Voice mode's button** is a sound wave; the microphone is dictation.
+- **Sound cues** (Voice settings, on by default): soft chimes when voice mode opens its microphone, when the agent
+  starts thinking (one soft low note), when it listens again after answering, and a low tone on errors. No pulse
+  repeats while it works: the quiet is the cue.
+
 ## [0.2.1]
 
 ### Fixed

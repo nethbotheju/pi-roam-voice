@@ -42,7 +42,7 @@ import {
 	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeechKind, VoiceService } from "../contract.ts";
+import { LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeechKind, TTS_PATH, VoiceService } from "../contract.ts";
 import { LICENCE, VoiceStore } from "../store.ts";
 import { FAKE_WAV, type FakeSpeech, fakeSpeech, OURS, READY } from "./fake-speech.ts";
 import { pluginCopy, withFakeServer } from "./plugin-copy.ts";
@@ -336,6 +336,35 @@ describe("the routes", () => {
 			body: JSON.stringify({ client: "abc", events: [{ t: Date.now(), message: "hello from the test" }] }),
 		});
 		assert.equal(logged.status, 200);
+	});
+
+	it("reads a text aloud for a signed-in person (an answer's speak button), nobody else", async () => {
+		const headers = { Authorization: `Bearer ${anna.token}`, "Content-Type": "application/json" };
+		const body = { text: "The tests pass.", voice: "supertonic-F1", speed: 1, language: "en" };
+		const read = await fetch(http(TTS_PATH), { method: "POST", headers, body: JSON.stringify(body) });
+		assert.equal(read.status, 200);
+		assert.equal(read.headers.get("content-type"), "audio/wav");
+		assert.deepEqual(Buffer.from(await read.arrayBuffer()), FAKE_WAV);
+		assert.deepEqual(fake.spoken.at(-1), body);
+		// The default voice: a request without one sends none (the service's own default).
+		const plain = { text: "Hello.", speed: 1 };
+		assert.equal((await fetch(http(TTS_PATH), { method: "POST", headers, body: JSON.stringify(plain) })).status, 200);
+		assert.deepEqual(fake.spoken.at(-1), plain);
+		assert.equal(
+			(
+				await fetch(http(TTS_PATH), {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				})
+			).status,
+			401,
+		);
+		assert.equal(
+			(await fetch(http(TTS_PATH), { method: "POST", headers, body: JSON.stringify({ text: "", speed: 1 }) }))
+				.status,
+			400,
+		);
 	});
 });
 
