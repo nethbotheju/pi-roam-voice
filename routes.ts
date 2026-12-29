@@ -99,7 +99,7 @@ async function sample(request: HttpRequest, ctx: Ctx, kept: Map<string, Uint8Arr
 /** The cue sounds, made once each: voice mode's audio elements play them (`CUE_PATH/<cue>.wav`). */
 const cueSounds = new Map<string, Uint8Array>();
 
-/** The thinking bed's music (an MP3: nine seconds of guitar, a fade, six seconds of silence), decoded once. */
+/** The thinking bed's music (an MP3: four seconds of silence, then four seconds of guitar), decoded once. */
 let thinkingMusic: Uint8Array | undefined;
 
 function thinkingMusicBytes(): Uint8Array {
@@ -113,11 +113,8 @@ async function cue(request: HttpRequest): Promise<HttpResponse> {
 	const base = name.endsWith(".wav") || name.endsWith(".mp3") ? name.slice(0, -4) : name;
 	if (base === "thinking") return audio(thinkingMusicBytes(), "audio/mpeg");
 	if (!isCue(base)) return { kind: "error", status: 404 };
-	let bytes = cueSounds.get(base);
-	if (bytes === undefined) {
-		bytes = cueWav(base);
-		cueSounds.set(base, bytes);
-	}
+	const bytes = cueSounds.get(base) ?? cueWav(base);
+	cueSounds.set(base, bytes);
 	return wav(bytes);
 }
 
